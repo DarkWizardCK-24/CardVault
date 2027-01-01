@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cardvault/core/models/models.dart';
 import 'package:cardvault/core/data/store.dart';
+import 'package:cardvault/core/services/notifications.dart';
+import 'package:cardvault/core/utils/budgets.dart';
+import 'package:cardvault/core/utils/finance.dart';
 
 class Settings {
   int autoLockSeconds;
@@ -8,19 +11,56 @@ class Settings {
   List<int> remindDays; // days before an event
   int remindHour;
   String frequency; // once | daily-until
-  String? lastBackup; // ISO timestamp of the last exported backup
+  String? lastBackup; // ISO timestamp of the last exported backup (manual or automatic)
+
+  // Automatic encrypted backups (run while the vault is unlocked, when one is due).
+  bool autoBackup;
+  int backupEveryDays, backupKeep;
+  String? backupDir; // folder chosen by the user; null = the app's own Backups folder
+  String? backupPassword; // lives only inside the encrypted vault, never exported
+  String? lastAutoBackup;
+
+  // Home-screen widget (data shown while the vault is locked, so opt-in and minimal).
+  bool widgetOn, widgetAmounts;
+
+  bool budgetAlerts;
+
   Settings({this.autoLockSeconds = 60, this.biometrics = false, this.maskNumbers = true,
       this.hideExpiryOnDeck = false, this.notificationsOn = true, List<int>? remindDays, this.remindHour = 9,
-      this.frequency = 'once', this.lastBackup})
+      this.frequency = 'once', this.lastBackup, this.autoBackup = false, this.backupEveryDays = 7,
+      this.backupKeep = 5, this.backupDir, this.backupPassword, this.lastAutoBackup, this.widgetOn = false,
+      this.widgetAmounts = false, this.budgetAlerts = true})
       : remindDays = remindDays ?? [7, 1];
+
+  DateTime? get lastBackupAt {
+    final a = lastBackup == null ? null : DateTime.tryParse(lastBackup!);
+    final b = lastAutoBackup == null ? null : DateTime.tryParse(lastAutoBackup!);
+    if (a == null) return b;
+    if (b == null) return a;
+    return a.isAfter(b) ? a : b;
+  }
+
   Map<String, dynamic> toMap() => {'id': 'main', 'autoLockSeconds': autoLockSeconds, 'biometrics': biometrics,
         'maskNumbers': maskNumbers, 'hideExpiryOnDeck': hideExpiryOnDeck, 'notificationsOn': notificationsOn,
-        'remindDays': remindDays, 'remindHour': remindHour, 'frequency': frequency, 'lastBackup': lastBackup};
+        'remindDays': remindDays, 'remindHour': remindHour, 'frequency': frequency, 'lastBackup': lastBackup,
+        'autoBackup': autoBackup, 'backupEveryDays': backupEveryDays, 'backupKeep': backupKeep,
+        'backupDir': backupDir, 'backupPassword': backupPassword, 'lastAutoBackup': lastAutoBackup,
+        'widgetOn': widgetOn, 'widgetAmounts': widgetAmounts, 'budgetAlerts': budgetAlerts};
+
+  /// Settings as written into a backup file: device-specific and secret values are dropped.
+  Map<String, dynamic> toExportMap() => toMap()
+    ..remove('backupPassword')
+    ..remove('backupDir')
+    ..['autoBackup'] = false;
+
   factory Settings.fromMap(Map<String, dynamic> m) => Settings(
       autoLockSeconds: m['autoLockSeconds'] ?? 60, biometrics: m['biometrics'] ?? false,
       maskNumbers: m['maskNumbers'] ?? true, hideExpiryOnDeck: m['hideExpiryOnDeck'] ?? false,
       notificationsOn: m['notificationsOn'] ?? true, remindDays: List<int>.from(m['remindDays'] ?? [7, 1]),
-      remindHour: m['remindHour'] ?? 9, frequency: m['frequency'] ?? 'once', lastBackup: m['lastBackup']);
+      remindHour: m['remindHour'] ?? 9, frequency: m['frequency'] ?? 'once', lastBackup: m['lastBackup'],
+      autoBackup: m['autoBackup'] ?? false, backupEveryDays: m['backupEveryDays'] ?? 7, backupKeep: m['backupKeep'] ?? 5,
+      backupDir: m['backupDir'], backupPassword: m['backupPassword'], lastAutoBackup: m['lastAutoBackup'],
+      widgetOn: m['widgetOn'] ?? false, widgetAmounts: m['widgetAmounts'] ?? false, budgetAlerts: m['budgetAlerts'] ?? true);
 }
 
 class VaultData {
@@ -36,11 +76,12 @@ class VaultData {
   final List<DocItem> docs;
   final List<Contact> contacts;
   final List<Activity> activity;
+  final List<Budget> budgets;
   final Settings settings;
   const VaultData({this.loaded = false, this.cards = const [], this.collections = const [], this.benefits = const [],
       this.txns = const [], this.payments = const [], this.subs = const [], this.loans = const [],
       this.goals = const [], this.docs = const [], this.contacts = const [], this.activity = const [],
-      required this.settings});
+      this.budgets = const [], required this.settings});
 
   CardItem? card(String id) {
     for (final c in cards) {
@@ -63,6 +104,7 @@ class VaultData {
   int get activeCredit => liveCards.where((c) => c.kind == CardKind.credit && c.isLive).length;
   double get monthlyLoanEmi => loans.where((l) => l.outstanding > 0).fold(0.0, (a, l) => a + l.emi);
   double get monthlySubs => subs.where((s) => s.active).fold(0.0, (a, s) => a + s.monthly);
+  List<BudgetStatus> get budgetStatus => budgetStatuses(budgets, txns);
 }
 
 class CalEvent {
@@ -152,7 +194,8 @@ class DataNotifier extends Notifier<VaultData> {
       benefits: l('benefit', Benefit.fromMap), txns: l('txn', Txn.fromMap)..sort((a, b) => b.date.compareTo(a.date)),
       payments: l('payment', Payment.fromMap)..sort((a, b) => b.date.compareTo(a.date)),
       subs: l('sub', Subscription.fromMap), loans: l('loan', Loan.fromMap), goals: l('goal', Goal.fromMap),
-      docs: l('doc', DocItem.fromMap), contacts: l('contact', Contact.fromMap), activity: act, settings: st,
+      docs: l('doc', DocItem.fromMap), contacts: l('contact', Contact.fromMap), activity: act,
+      budgets: l('budget', Budget.fromMap), settings: st,
     );
   }
 
@@ -160,12 +203,13 @@ class DataNotifier extends Notifier<VaultData> {
 
   VaultData _copy({List<CardItem>? cards, List<Collection>? collections, List<Benefit>? benefits, List<Txn>? txns,
           List<Payment>? payments, List<Subscription>? subs, List<Loan>? loans, List<Goal>? goals,
-          List<DocItem>? docs, List<Contact>? contacts, List<Activity>? activity, Settings? settings}) =>
+          List<DocItem>? docs, List<Contact>? contacts, List<Activity>? activity, List<Budget>? budgets,
+          Settings? settings}) =>
       VaultData(loaded: true, cards: cards ?? state.cards, collections: collections ?? state.collections,
           benefits: benefits ?? state.benefits, txns: txns ?? state.txns, payments: payments ?? state.payments,
           subs: subs ?? state.subs, loans: loans ?? state.loans, goals: goals ?? state.goals,
           docs: docs ?? state.docs, contacts: contacts ?? state.contacts, activity: activity ?? state.activity,
-          settings: settings ?? state.settings);
+          budgets: budgets ?? state.budgets, settings: settings ?? state.settings);
 
   List<T> _upsert<T extends Entity>(List<T> l, T e) {
     final i = l.indexWhere((x) => x.id == e.id);
@@ -250,11 +294,59 @@ class DataNotifier extends Notifier<VaultData> {
     final l = _upsert(state.txns, t)..sort((a, b) => b.date.compareTo(a.date));
     state = _copy(txns: l);
     if (isNew) await log('Recorded ₹${t.amount.toStringAsFixed(0)} at ${t.merchant}', 'receipt');
+    await _checkBudgets();
+  }
+
+  /// Saves many transactions at once (statement import) with a single state update.
+  Future<void> importTxns(List<Txn> list, {String source = 'statement'}) async {
+    if (list.isEmpty) return;
+    for (final t in list) {
+      await _s.put('txn', t.id, t.toMap());
+    }
+    final all = [...state.txns, ...list]..sort((a, b) => b.date.compareTo(a.date));
+    state = _copy(txns: all);
+    await log('Imported ${list.length} transaction${list.length == 1 ? '' : 's'} from $source', 'import');
+    await _checkBudgets();
   }
 
   Future<void> deleteTxn(String id) async {
     await _s.remove('txn', id);
     state = _copy(txns: state.txns.where((x) => x.id != id).toList());
+    await _checkBudgets();
+  }
+
+  // ---- Budgets ----
+  Future<void> saveBudget(Budget b) async {
+    final isNew = !state.budgets.any((x) => x.id == b.id);
+    await _s.put('budget', b.id, b.toMap());
+    state = _copy(budgets: _upsert(state.budgets, b));
+    if (isNew) await log('Set a ${money(b.limit)} budget for ${b.category}', 'budget');
+    await _checkBudgets();
+  }
+
+  Future<void> deleteBudget(String id) async {
+    await _s.remove('budget', id);
+    state = _copy(budgets: state.budgets.where((x) => x.id != id).toList());
+  }
+
+  /// Fires a local notification the first time a budget passes 80 % and 100 % in a month.
+  Future<void> _checkBudgets() async {
+    if (state.budgets.isEmpty) return;
+    final changed = pendingBudgetAlerts(state.budgets, state.txns);
+    if (changed.isEmpty) return;
+    for (final c in changed) {
+      await _s.put('budget', c.status.budget.id, c.status.budget.toMap());
+      if (!c.notify || !state.settings.budgetAlerts) continue;
+      final s = c.status;
+      final over = s.level >= 100;
+      await NotificationService.instance.showNow(
+        over ? '${s.budget.category} budget exceeded' : '${s.budget.category} budget at ${(s.ratio * 100).floor()}%',
+        over
+            ? 'Spent ${money(s.spent)} of ${money(s.budget.limit)} this month.'
+            : '${money(s.left)} left of ${money(s.budget.limit)} this month.',
+      );
+    }
+    state = _copy(budgets: [...state.budgets]);
   }
 
   Future<void> savePayment(Payment p) async {
@@ -343,10 +435,13 @@ class DataNotifier extends Notifier<VaultData> {
         'goals': state.goals.map((e) => e.toMap()).toList(),
         'docs': state.docs.map((e) => e.toMap()).toList(),
         'contacts': state.contacts.map((e) => e.toMap()).toList(),
-        'settings': state.settings.toMap(),
+        'budgets': state.budgets.map((e) => e.toMap()).toList(),
+        'settings': state.settings.toExportMap(),
       };
 
   Future<void> importAll(Map<String, dynamic> m) async {
+    // Keep this device's automatic-backup setup: it is not part of a backup file.
+    final keep = state.settings;
     await _s.wipe();
     Future<void> put(String key, String kind) async {
       for (final e in (m[key] as List? ?? [])) {
@@ -364,7 +459,17 @@ class DataNotifier extends Notifier<VaultData> {
     await put('goals', 'goal');
     await put('docs', 'doc');
     await put('contacts', 'contact');
-    if (m['settings'] != null) await _s.put('settings', 'main', Map<String, dynamic>.from(m['settings']));
+    await put('budgets', 'budget');
+    if (m['settings'] != null) {
+      final st = Settings.fromMap(Map<String, dynamic>.from(m['settings']))
+        ..autoBackup = keep.autoBackup
+        ..backupDir = keep.backupDir
+        ..backupPassword = keep.backupPassword
+        ..backupEveryDays = keep.backupEveryDays
+        ..backupKeep = keep.backupKeep
+        ..lastAutoBackup = keep.lastAutoBackup;
+      await _s.put('settings', 'main', st.toMap());
+    }
     await load();
     await log('Backup restored', 'backup');
   }

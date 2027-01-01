@@ -63,8 +63,66 @@ class VaultService {
 
   static const _kSalt = 'cv.salt', _kWrap = 'cv.wrap', _kRecSalt = 'cv.rsalt', _kRecWrap = 'cv.rwrap';
   static const _kBio = 'cv.bio', _kFails = 'cv.fails', _kLock = 'cv.lock';
+  static const _kDecoySalt = 'cv.dsalt', _kDecoyWrap = 'cv.dwrap';
 
   Future<bool> isSetUp() async => (await kv.read(_kWrap)) != null;
+
+  /// Opens a wrapped key without touching the failure counter. Null when the password is wrong.
+  Future<Uint8List?> _tryOpen(String password, String saltKey, String wrapKey) async {
+    final s = await kv.read(saltKey), w = await kv.read(wrapKey);
+    if (s == null || w == null) return null;
+    try {
+      return await Crypt.open(await Crypt.derive(password, Crypt.ub64(s)), Crypt.ub64(w));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ---- Decoy vault ----
+  // A second password that opens a separate, independently encrypted vault (its own random root
+  // key and its own database file). Unlocking with it looks exactly like a normal unlock.
+
+  Future<bool> hasDecoy() async => (await kv.read(_kDecoyWrap)) != null;
+
+  /// Creates (or replaces) the decoy key. Returns the decoy root key so its vault can be initialised.
+  Future<Uint8List> setupDecoy(String password) async {
+    final err = validatePassword(password);
+    if (err != null) throw AuthFailure(err);
+    if (await _tryOpen(password, _kSalt, _kWrap) != null) {
+      throw AuthFailure('The decoy password must be different from your master password');
+    }
+    final root = Crypt.randomBytes(32);
+    final salt = Crypt.randomBytes(16);
+    await kv.write(_kDecoySalt, Crypt.b64(salt));
+    await kv.write(_kDecoyWrap, Crypt.b64(await Crypt.seal(await Crypt.derive(password, salt), root)));
+    return root;
+  }
+
+  Future<void> removeDecoy() async {
+    await kv.delete(_kDecoySalt);
+    await kv.delete(_kDecoyWrap);
+  }
+
+  /// Unlock with either password. The real vault is always tried first.
+  Future<({Uint8List root, bool decoy})> unlock(String password) async {
+    final left = await lockRemaining();
+    if (left != null) throw AuthFailure('Locked. Try again in ${left.inSeconds + 1}s.', lockedFor: left);
+    final real = await _tryOpen(password, _kSalt, _kWrap);
+    if (real != null) {
+      await _ok();
+      return (root: real, decoy: false);
+    }
+    final decoy = await _tryOpen(password, _kDecoySalt, _kDecoyWrap);
+    if (decoy != null) {
+      await _ok();
+      return (root: decoy, decoy: true);
+    }
+    return _fail('Incorrect master password');
+  }
+
+  /// Checks a password against the vault that is currently open (no throttling side effects).
+  Future<bool> verify(String password, {bool decoy = false}) async =>
+      await _tryOpen(password, decoy ? _kDecoySalt : _kSalt, decoy ? _kDecoyWrap : _kWrap) != null;
 
   static String? validatePassword(String p) {
     if (p.length < 8) return 'Use at least 8 characters';
@@ -163,14 +221,24 @@ class VaultService {
     await kv.write(_kWrap, Crypt.b64(await Crypt.seal(pk, root)));
   }
 
-  Future<void> changePassword(Uint8List root, String newPassword) async {
+  Future<void> changePassword(Uint8List root, String newPassword, {bool decoy = false}) async {
     final err = validatePassword(newPassword);
     if (err != null) throw AuthFailure(err);
+    if (decoy) {
+      if (await _tryOpen(newPassword, _kSalt, _kWrap) != null) throw AuthFailure('Choose a different password');
+      final salt = Crypt.randomBytes(16);
+      await kv.write(_kDecoySalt, Crypt.b64(salt));
+      await kv.write(_kDecoyWrap, Crypt.b64(await Crypt.seal(await Crypt.derive(newPassword, salt), root)));
+      return;
+    }
+    if (await _tryOpen(newPassword, _kDecoySalt, _kDecoyWrap) != null) throw AuthFailure('Choose a different password');
     await _rewrap(root, newPassword);
   }
 
-  /// Issue a fresh recovery code (invalidates the old one).
-  Future<String> regenerateRecovery(Uint8List root) async {
+  /// Issue a fresh recovery code (invalidates the old one). In the decoy vault a code is shown
+  /// but nothing is stored, so the real recovery code keeps working.
+  Future<String> regenerateRecovery(Uint8List root, {bool decoy = false}) async {
+    if (decoy) return Crypt.recoveryCode();
     final rsalt = Crypt.randomBytes(16);
     final code = Crypt.recoveryCode();
     final rk = await Crypt.derive(code, rsalt);
@@ -217,12 +285,18 @@ class VaultService {
     return Crypt.ub64(k);
   }
 
-  /// Step-up check before revealing sensitive fields (full card number).
-  Future<bool> reauthenticate({String? password}) async {
+  /// Step-up check before revealing sensitive fields (full card number). The password must
+  /// belong to the vault that is open ([decoy]).
+  Future<bool> reauthenticate({String? password, bool decoy = false}) async {
     if (password != null) {
-      try {
-        await unlockWithPassword(password);
+      final left = await lockRemaining();
+      if (left != null) return false;
+      if (await verify(password, decoy: decoy)) {
+        await _ok();
         return true;
+      }
+      try {
+        await _fail('Incorrect password');
       } on AuthFailure {
         return false;
       }

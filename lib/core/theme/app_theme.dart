@@ -202,7 +202,7 @@ ThemeData buildTheme() {
 class LuxTransitions extends PageTransitionsBuilder {
   const LuxTransitions();
   @override
-  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation,
+  Widget buildTransitions<R>(PageRoute<R> route, BuildContext context, Animation<double> animation,
       Animation<double> secondary, Widget child) {
     final curved = CurvedAnimation(
         parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);

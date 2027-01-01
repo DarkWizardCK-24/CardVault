@@ -71,7 +71,11 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>CardVault lets you attach photos of statements or receipts to a card. They stay on this device.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>CardVault can attach a photo of a document to a card. Photos stay on this device.</string>
+	<string>CardVault uses the camera to scan a card number and expiry, and to attach photos of documents. Text is read on this device and the photo is discarded immediately.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 </dict>

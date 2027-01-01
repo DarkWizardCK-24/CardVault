@@ -52,4 +52,8 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    // Card scanning: on-device text recognition with the model bundled in the APK (works offline).
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Automatic backups into a user-picked folder (Storage Access Framework).
+    implementation("androidx.documentfile:documentfile:1.1.0")
 }

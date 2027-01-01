@@ -17,7 +17,7 @@ class AppGuard extends ConsumerStatefulWidget {
 
 class _AppGuardState extends ConsumerState<AppGuard> with WidgetsBindingObserver {
   static const _secure = MethodChannel('cardvault/secure');
-  Timer? _idle;
+  Timer? _idle, _widgetDebounce;
   bool _covered = false;
   DateTime? _pausedAt;
 
@@ -38,6 +38,7 @@ class _AppGuardState extends ConsumerState<AppGuard> with WidgetsBindingObserver
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _idle?.cancel();
+    _widgetDebounce?.cancel();
     super.dispose();
   }
 
@@ -66,7 +67,12 @@ class _AppGuardState extends ConsumerState<AppGuard> with WidgetsBindingObserver
       _pausedAt = null;
       if (p != null && ref.read(authProvider).status == AuthStatus.unlocked) {
         final away = DateTime.now().difference(p).inSeconds;
-        if (_timeout > 0 && away >= _timeout) _lock();
+        if (_timeout > 0 && away >= _timeout) {
+          _lock();
+        } else {
+          // still unlocked: catch up on an automatic backup that fell due while away
+          ref.read(authProvider.notifier).runAutoBackupIfDue();
+        }
       }
       _bump();
     }
@@ -75,6 +81,12 @@ class _AppGuardState extends ConsumerState<AppGuard> with WidgetsBindingObserver
   @override
   Widget build(BuildContext context) {
     ref.listen(authProvider, (_, _) => _bump());
+    // Keep the home-screen widget in step with edits made while unlocked.
+    ref.listen(dataProvider, (_, d) {
+      if (!d.loaded || !d.settings.widgetOn) return;
+      _widgetDebounce?.cancel();
+      _widgetDebounce = Timer(const Duration(seconds: 2), () => HomeWidgetSync.push(ref.read(dataProvider)));
+    });
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) => _bump(),

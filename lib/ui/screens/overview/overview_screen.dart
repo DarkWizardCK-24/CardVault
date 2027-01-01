@@ -25,6 +25,7 @@ class OverviewScreen extends ConsumerWidget {
               const SizedBox(height: 16),
               FinancialGrid(d),
               BackupReminderBanner(d),
+              BudgetGlance(d),
             ]);
             final feed = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               ExpiringCards(d),

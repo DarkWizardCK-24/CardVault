@@ -16,6 +16,8 @@ class _ToolsScreenState extends State<ToolsScreen> {
   Widget build(BuildContext context) {
     final tools = [
       (Icons.receipt_long_rounded, 'Transactions', C.goldGradient, () => const TransactionsScreen()),
+      (Icons.upload_file_rounded, 'Import', C.oceanGradient, () => const ImportScreen()),
+      (Icons.donut_large_rounded, 'Budgets', C.emberGradient, () => const BudgetsScreen()),
       (Icons.payments_rounded, 'Payments', C.emberGradient, () => const PaymentPlannerScreen()),
       (Icons.insert_chart_rounded, 'Spending', C.oceanGradient, () => const SpendingScreen()),
       (Icons.pie_chart_rounded, 'Insights', C.sunsetGradient, () => const InsightsScreen()),

@@ -41,4 +41,14 @@ Future<void> loadDemo(DataNotifier n, VaultData d) async {
   await n.saveGoal(Goal(name: 'Europe trip', target: 400000, current: 145000, targetDate: DateTime(y + 1, 6, 1)));
   await n.saveCollection(Collection(name: 'Travel', description: 'Miles & lounges', icon: 'flight', colorA: 0xFF5B8DEF, colorB: 0xFF14213D, cardIds: [axis, hdfc, cards[3].id]));
   await n.saveCollection(Collection(name: 'Daily banking', icon: 'bank', cardIds: [amazon, cards[4].id, cards[5].id]));
+  await n.saveBudget(Budget(category: kAllSpending, limit: 60000));
+  await n.saveBudget(Budget(category: 'Food & dining', limit: 2500));
+  await n.saveBudget(Budget(category: 'Shopping', limit: 6000));
+  await n.saveBudget(Budget(category: 'Travel', limit: 15000));
+  await n.saveSettings(n.state.settings
+    ..lastBackup = now.subtract(const Duration(days: 3)).toIso8601String()
+    ..autoBackup = true
+    ..backupPassword = 'demo-backup-1'
+    ..lastAutoBackup = now.subtract(const Duration(days: 3)).toIso8601String()
+    ..widgetOn = true);
 }

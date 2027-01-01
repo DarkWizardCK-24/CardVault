@@ -316,8 +316,42 @@ class _SoftEmpty extends StatelessWidget {
       'receipt' => (Icons.receipt_long_rounded, C.sky),
       'pay' => (Icons.check_circle_rounded, C.good),
       'backup' => (Icons.cloud_done_rounded, C.teal),
+      'import' => (Icons.upload_file_rounded, C.sky),
+      'budget' => (Icons.donut_large_rounded, C.violet),
       _ => (Icons.bolt_rounded, C.amber),
     };
+
+/// This month's budgets at a glance (overall first). Hidden until a budget exists.
+class BudgetGlance extends StatelessWidget {
+  final VaultData data;
+  const BudgetGlance(this.data, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final list = data.budgetStatus;
+    if (list.isEmpty) return const SizedBox.shrink();
+    void open() => Navigator.push(context, MaterialPageRoute(builder: (_) => const BudgetsScreen()));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SectionHeader('Budgets · ${kMonthNames[DateTime.now().month - 1]}', trailing: TextButton(onPressed: open, child: const Text('All budgets'))),
+      Glass(
+        onTap: open,
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        child: Column(children: [
+          for (final (i, s) in list.take(3).indexed) ...[
+            if (i > 0) const SizedBox(height: 12),
+            Row(children: [
+              Icon(budgetIcon(s.budget.category), size: 18, color: budgetColor(s.ratio)),
+              const SizedBox(width: 10),
+              Expanded(child: Text(s.budget.category, style: T.h3.copyWith(fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis)),
+              Text('${compactMoney(s.spent)} / ${compactMoney(s.budget.limit)}', style: T.caption.copyWith(color: s.ratio >= 1 ? C.bad : C.text)),
+            ]),
+            const SizedBox(height: 6),
+            Progress(s.ratio.clamp(0, 1).toDouble(), color: budgetColor(s.ratio), height: 6),
+          ],
+        ]),
+      ).rise(),
+    ]);
+  }
+}
 
 String _bucket(DateTime d) {
   final r = relDays(d);
@@ -393,31 +427,48 @@ class ActivityTimeline extends StatelessWidget {
   }
 }
 
-/// Gentle nudge to export an encrypted backup (device-change insurance).
-class BackupReminderBanner extends StatelessWidget {
+/// One gentle nudge at a time: a stale/missing backup first (device-change insurance),
+/// otherwise a low security-health score.
+class BackupReminderBanner extends ConsumerWidget {
   final VaultData data;
   const BackupReminderBanner(this.data, {super.key});
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (data.cards.isEmpty) return const SizedBox.shrink();
-    final last = data.settings.lastBackup == null ? null : DateTime.tryParse(data.settings.lastBackup!);
+    final last = data.settings.lastBackupAt;
     final stale = last == null || DateTime.now().difference(last).inDays > 30;
-    if (!stale) return const SizedBox.shrink();
+    final health = assessSecurity(data, biometricsAvailable: ref.watch(biometricsAvailableProvider).value ?? false);
+    if (!stale && (health.score >= 75 || health.issues.isEmpty)) return const SizedBox.shrink();
+    final (IconData icon, Color col, String title, String body, Widget dest) = stale
+        ? (
+            Icons.cloud_upload_rounded,
+            C.rose,
+            last == null ? 'Back up your vault' : 'Backup is ${DateTime.now().difference(last).inDays} days old',
+            data.settings.autoBackup ? 'Automatic backup runs the next time one is due.' : 'Export an encrypted file, or turn on automatic backups.',
+            const BackupScreen(),
+          )
+        : (
+            Icons.health_and_safety_rounded,
+            C.warn,
+            'Security health ${health.score}/100',
+            '${health.issues.first.title} and ${health.issues.length - 1 == 0 ? 'nothing else' : '${health.issues.length - 1} more'} to fix.',
+            const SecurityHealthScreen(),
+          );
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: Glass(
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())),
-        tint: [C.rose.withValues(alpha: .16), C.violet.withValues(alpha: .06)],
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => dest)),
+        tint: [col.withValues(alpha: .16), C.violet.withValues(alpha: .06)],
         child: Row(children: [
-          const IconBadge(Icons.cloud_upload_rounded, color: C.rose),
+          IconBadge(icon, color: col),
           const SizedBox(width: 14),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(last == null ? 'Back up your vault' : 'Backup is ${DateTime.now().difference(last).inDays} days old', style: T.h3),
-              Text('Export an encrypted file so you can restore on a new device.', style: T.muted),
+              Text(title, style: T.h3),
+              Text(body, style: T.muted),
             ]),
           ),
-          const Icon(Icons.chevron_right_rounded, color: C.rose),
+          Icon(Icons.chevron_right_rounded, color: col),
         ]),
       ),
     ).rise();

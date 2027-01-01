@@ -21,7 +21,7 @@ Future<bool> stepUpAuth(BuildContext context, WidgetRef ref) async {
         TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel', style: TextStyle(color: C.muted))),
         TextButton(
           onPressed: () async {
-            final good = await svc.reauthenticate(password: ctl.text);
+            final good = await svc.reauthenticate(password: ctl.text, decoy: ref.read(authProvider.notifier).isDecoy);
             if (c.mounted) Navigator.pop(c, good);
           },
           child: const Text('Reveal', style: TextStyle(color: C.gold, fontWeight: FontWeight.w700)),

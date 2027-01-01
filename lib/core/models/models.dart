@@ -189,17 +189,47 @@ class Txn implements Entity {
   DateTime date;
   bool paid;
   bool isRefund;
+  bool imported; // came from a CSV / PDF statement import
   Txn({String? id, this.merchant = '', this.category = 'Shopping', this.cardId = '', this.notes = '',
-      this.amount = 0, DateTime? date, this.paid = false, this.isRefund = false})
+      this.amount = 0, DateTime? date, this.paid = false, this.isRefund = false, this.imported = false})
       : id = id ?? newId(),
         date = date ?? DateTime.now();
+
+  /// Signed value for totals: refunds / credits count negative.
+  double get net => isRefund ? -amount : amount;
+
   @override
   Map<String, dynamic> toMap() => {'id': id, 'merchant': merchant, 'category': category, 'cardId': cardId,
-        'notes': notes, 'amount': amount, 'date': date.toIso8601String(), 'paid': paid, 'isRefund': isRefund};
+        'notes': notes, 'amount': amount, 'date': date.toIso8601String(), 'paid': paid, 'isRefund': isRefund,
+        'imported': imported};
   factory Txn.fromMap(Map<String, dynamic> m) => Txn(id: m['id'], merchant: m['merchant'] ?? '',
       category: m['category'] ?? 'Other', cardId: m['cardId'] ?? '', notes: m['notes'] ?? '',
-      amount: _n(m['amount']), date: _d(m['date']), paid: m['paid'] ?? false, isRefund: m['isRefund'] ?? false);
+      amount: _n(m['amount']), date: _d(m['date']), paid: m['paid'] ?? false, isRefund: m['isRefund'] ?? false,
+      imported: m['imported'] ?? false);
 }
+
+/// Monthly spending limit for one category, or for all spending ([kAllSpending]).
+class Budget implements Entity {
+  @override
+  final String id;
+  String category;
+  double limit;
+
+  /// Highest alert already sent (0 none, 80, 100) and the month ('yyyy-MM') it was sent for,
+  /// so each threshold notifies at most once per month.
+  int alertLevel;
+  String alertMonth;
+  Budget({String? id, this.category = kAllSpending, this.limit = 0, this.alertLevel = 0, this.alertMonth = ''})
+      : id = id ?? newId();
+  @override
+  Map<String, dynamic> toMap() =>
+      {'id': id, 'category': category, 'limit': limit, 'alertLevel': alertLevel, 'alertMonth': alertMonth};
+  factory Budget.fromMap(Map<String, dynamic> m) => Budget(
+      id: m['id'], category: m['category'] ?? kAllSpending, limit: _n(m['limit']),
+      alertLevel: m['alertLevel'] ?? 0, alertMonth: m['alertMonth'] ?? '');
+}
+
+const kAllSpending = 'All spending';
 
 class Payment implements Entity {
   @override

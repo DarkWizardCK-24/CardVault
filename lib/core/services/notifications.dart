@@ -47,12 +47,34 @@ class NotificationService {
     await _plugin.cancelAll();
   }
 
+  int _alertId = 5000;
+
+  /// Immediate alert (budget thresholds, automatic-backup failures). Text never contains card numbers.
+  Future<void> showNow(String title, String body) async {
+    if (!supported) return;
+    await init();
+    try {
+      await _plugin.show(
+        id: _alertId++,
+        title: title,
+        body: body,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails('alerts', 'Budget & backup alerts',
+              channelDescription: 'Budget limits and automatic backup status',
+              importance: Importance.high, priority: Priority.high, visibility: NotificationVisibility.private),
+          iOS: DarwinNotificationDetails(),
+        ),
+      );
+    } catch (_) {/* never log alert content */}
+  }
+
   /// Re-plans every reminder from current data. iOS caps pending notifications at 64,
   /// so we schedule the soonest ones first.
   Future<void> sync(VaultData d) async {
     if (!supported) return;
     await init();
-    await _plugin.cancelAll();
+    // Only scheduled reminders are re-planned; alerts already shown stay in the tray.
+    await _plugin.cancelAllPendingNotifications();
     if (!d.settings.notificationsOn) return;
     final now = tz.TZDateTime.now(tz.local);
     final plans = <(tz.TZDateTime, String, String)>[];

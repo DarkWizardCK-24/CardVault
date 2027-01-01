@@ -97,6 +97,19 @@ class Validate {
   }
 }
 
+/// Card network from the number's prefix (IIN), or null when unknown.
+String? networkFor(String number) {
+  final s = number.replaceAll(RegExp(r'\D'), '');
+  if (s.length < 2) return null;
+  int p(int n) => s.length >= n ? int.parse(s.substring(0, n)) : -1;
+  if (s.startsWith('34') || s.startsWith('37')) return 'American Express';
+  if (s.startsWith('36') || s.startsWith('38') || (p(3) >= 300 && p(3) <= 305)) return 'Diners Club';
+  if (s.startsWith('60') || s.startsWith('65') || s.startsWith('81') || s.startsWith('82') || s.startsWith('508') || s.startsWith('353') || s.startsWith('356')) return 'RuPay';
+  if ((p(2) >= 51 && p(2) <= 55) || (p(4) >= 2221 && p(4) <= 2720)) return 'Mastercard';
+  if (s.startsWith('4')) return 'Visa';
+  return null;
+}
+
 String maskNumber(String number, String last4) {
   final s = number.replaceAll(RegExp(r'\D'), '');
   final l = s.length >= 4 ? s.substring(s.length - 4) : last4;

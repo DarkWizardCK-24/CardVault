@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cardvault/core/core.dart';
+import 'package:cardvault/ui/screens/screens.dart';
 import 'package:cardvault/ui/widgets/widgets.dart';
 
 /// Formats digits as "1234 5678 9012 3456" and caps input at 16 digits.
@@ -87,6 +88,22 @@ class _CardFormState extends ConsumerState<CardFormScreen> {
       customTheme = false;
     });
     HapticFeedback.selectionClick();
+  }
+
+  Future<void> scan() async {
+    final r = await scanCard(context);
+    if (r == null || !mounted) return;
+    setState(() {
+      t('num').text = groupNumber(r.number);
+      if (r.expMonth != null && r.expYear != null) {
+        c.expMonth = r.expMonth!;
+        c.expYear = r.expYear!;
+      }
+      if (r.holder.isNotEmpty && t('holder').text.trim().isEmpty) t('holder').text = r.holder;
+      final net = networkFor(r.number);
+      if (net != null) c.network = net;
+    });
+    toast(context, 'Card details filled in — please check them');
   }
 
   void addExtra([String label = '']) {
@@ -277,6 +294,10 @@ class _CardFormState extends ConsumerState<CardFormScreen> {
         ]),
       ]),
       FormSection(step: 4, title: 'Card details', icon: Icons.credit_card_rounded, children: [
+        if (CardOcr.supported) ...[
+          _ScanBanner(onTap: scan),
+          gap(),
+        ],
         TextFormField(
             controller: t('holder'),
             textCapitalization: TextCapitalization.characters,
@@ -296,13 +317,22 @@ class _CardFormState extends ConsumerState<CardFormScreen> {
           textInputAction: TextInputAction.next,
           autocorrect: false,
           enableSuggestions: false,
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => setState(() {
+            // pick the network from the number as it is typed (only while still on a default)
+            final net = networkFor(_digits);
+            if (net != null && _digits.length >= 6 && widget.edit == null) c.network = net;
+          }),
           inputFormatters: [CardNumberFormatter()],
           decoration: InputDecoration(
             labelText: 'Card number (16 digits)',
             hintText: '1234 5678 9012 3456',
             counterText: '${_digits.length}/16',
             prefixIcon: const Icon(Icons.lock_outline_rounded, size: 18),
+            suffixIcon: _digits.length == 16
+                ? (Validate.luhn(_digits)
+                    ? const Tooltip(message: 'Checksum valid', child: Icon(Icons.verified_rounded, color: C.good, size: 20))
+                    : const Tooltip(message: 'Checksum fails — check for a typo', child: Icon(Icons.error_outline_rounded, color: C.bad, size: 20)))
+                : null,
           ),
           validator: Validate.cardNumber,
         ),
@@ -498,6 +528,36 @@ class FormSection extends StatelessWidget {
           ]),
         ),
       ).rise(step.clamp(0, 4));
+}
+
+class _ScanBanner extends StatelessWidget {
+  final VoidCallback onTap;
+  const _ScanBanner({required this.onTap});
+  @override
+  Widget build(BuildContext context) => Pressable(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: LinearGradient(colors: [C.gold.withValues(alpha: .16), C.violet.withValues(alpha: .08)]),
+            border: Border.all(color: C.gold.withValues(alpha: .35)),
+          ),
+          child: Row(children: [
+            Container(
+              width: 40, height: 40,
+              decoration: BoxDecoration(gradient: C.goldGradient, borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.document_scanner_rounded, color: C.obsidian, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Scan with camera', style: T.h3),
+              Text('Fills number, expiry and name · read on-device', style: T.caption),
+            ])),
+            const Icon(Icons.chevron_right_rounded, color: C.gold),
+          ]),
+        ),
+      );
 }
 
 class _SecureNote extends StatelessWidget {

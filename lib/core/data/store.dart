@@ -1,33 +1,65 @@
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import 'package:cardvault/core/data/blob_backend.dart';
 import 'package:cardvault/core/security/crypto.dart';
+
+/// Name of the primary vault dataset. A decoy vault uses [kDecoyVault].
+const kMainVault = 'main';
+const kDecoyVault = 'decoy';
 
 /// Storage abstraction behind the repository.
 ///  * Android / iOS  -> [SqlCipherStore] (AES-256 encrypted SQLite).
 ///  * Windows / web  -> [EncryptedBlobStore] (AES-256-GCM sealed file / browser blob).
 ///  * Tests          -> [MemoryStore].
+///
+/// Each store can hold several independent datasets ([open] `name`), each encrypted under
+/// its own key — used to keep the decoy vault physically separate from the real one.
 abstract class RecordStore {
-  Future<void> open(String hexKey);
+  Future<void> open(String hexKey, {String name = kMainVault});
   Future<Map<String, List<Map<String, dynamic>>>> loadAll();
   Future<void> put(String kind, String id, Map<String, dynamic> data);
   Future<void> remove(String kind, String id);
   Future<void> wipe();
   Future<void> close();
+
+  /// Permanently deletes the dataset [name] (must not be the open one).
+  Future<void> drop(String name);
 }
 
 /// Encrypted SQLite (SQLCipher). One generic table keeps every module's CRUD
 /// transactional and migration-friendly (JSON payload per row).
 class SqlCipherStore implements RecordStore {
   Database? _db;
+  static String _file(String name) => name == kMainVault ? 'cardvault.db' : 'cardvault_$name.db';
+
+  /// iOS keeps the database in Application Support: the Documents folder is shown in the Files
+  /// app (that is where automatic backups go), and the database must not sit next to them.
+  static Future<String> _dir() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return getDatabasesPath();
+    final d = Directory(p.join((await getApplicationSupportDirectory()).path, 'db'));
+    if (!await d.exists()) await d.create(recursive: true);
+    return d.path;
+  }
+
+  static Future<String> _path(String name) async {
+    final path = p.join(await _dir(), _file(name));
+    if (defaultTargetPlatform == TargetPlatform.iOS && !await File(path).exists()) {
+      // one-time move from the old location (Documents) used by earlier builds
+      final old = File(p.join(await getDatabasesPath(), _file(name)));
+      if (await old.exists()) await old.rename(path);
+    }
+    return path;
+  }
+
   @override
-  Future<void> open(String hexKey) async {
-    final dir = await getDatabasesPath();
+  Future<void> open(String hexKey, {String name = kMainVault}) async {
+    await close();
     _db = await openDatabase(
-      p.join(dir, 'cardvault.db'),
+      await _path(name),
       password: hexKey,
       version: 1,
       onCreate: (db, v) async {
@@ -67,13 +99,25 @@ class SqlCipherStore implements RecordStore {
     await _db?.close();
     _db = null;
   }
+
+  @override
+  Future<void> drop(String name) async => deleteDatabase(await _path(name));
 }
 
 /// In-memory store used by unit and widget tests.
 class MemoryStore implements RecordStore {
-  final data = <String, Map<String, Map<String, dynamic>>>{};
+  final Map<String, Map<String, Map<String, Map<String, dynamic>>>> _sets;
+  MemoryStore() : _sets = {};
+
+  /// A second handle on the same datasets (used to prepare another vault while one is open).
+  MemoryStore.sharing(MemoryStore other) : _sets = other._sets;
+  String _name = kMainVault;
+
+  /// Records of the currently open dataset.
+  Map<String, Map<String, Map<String, dynamic>>> get data => _sets.putIfAbsent(_name, () => {});
+
   @override
-  Future<void> open(String hexKey) async {}
+  Future<void> open(String hexKey, {String name = kMainVault}) async => _name = name;
   @override
   Future<Map<String, List<Map<String, dynamic>>>> loadAll() async =>
       data.map((k, v) => MapEntry(k, v.values.map((e) => Map<String, dynamic>.from(jsonDecode(jsonEncode(e)))).toList()));
@@ -86,22 +130,26 @@ class MemoryStore implements RecordStore {
   Future<void> wipe() async => data.clear();
   @override
   Future<void> close() async {}
+  @override
+  Future<void> drop(String name) async => _sets.remove(name);
 }
 
 /// Persistent store for platforms where SQLCipher is unavailable. The whole record set is kept
 /// in memory while unlocked and written back as ONE AES-256-GCM sealed blob under a sub-key of
 /// the vault key — nothing readable ever touches disk / localStorage.
 class EncryptedBlobStore extends MemoryStore {
-  static const _name = 'records.enc';
   final BlobBackend backend;
   Uint8List? _key;
   EncryptedBlobStore(this.backend);
 
+  static String _file(String name) => name == kMainVault ? 'records.enc' : 'records_$name.enc';
+
   @override
-  Future<void> open(String hexKey) async {
+  Future<void> open(String hexKey, {String name = kMainVault}) async {
+    _sets.clear();
+    _name = name;
     _key = await Crypt.subKey(Crypt.unhex(hexKey), 'records');
-    final blob = await backend.read(_name);
-    data.clear();
+    final blob = await backend.read(_file(name));
     if (blob != null) {
       final plain = await Crypt.open(_key!, blob);
       final m = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
@@ -114,7 +162,7 @@ class EncryptedBlobStore extends MemoryStore {
   Future<void> _flush() async {
     if (_key == null) return;
     final out = {for (final e in data.entries) e.key: e.value.values.toList()};
-    await backend.write(_name, await Crypt.seal(_key!, utf8.encode(jsonEncode(out))));
+    await backend.write(_file(_name), await Crypt.seal(_key!, utf8.encode(jsonEncode(out))));
   }
 
   @override
@@ -132,14 +180,17 @@ class EncryptedBlobStore extends MemoryStore {
   @override
   Future<void> wipe() async {
     await super.wipe();
-    await backend.delete(_name);
+    await backend.delete(_file(_name));
   }
 
   @override
   Future<void> close() async {
-    data.clear();
+    _sets.clear();
     _key = null;
   }
+
+  @override
+  Future<void> drop(String name) => backend.delete(_file(name));
 }
 
 bool get isMobile => !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);

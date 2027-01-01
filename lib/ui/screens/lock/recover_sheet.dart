@@ -33,7 +33,7 @@ class _RecoverState extends ConsumerState<RecoverSheet> {
             });
             try {
               await ref.read(authProvider.notifier).recover(code.text, pw.text);
-              if (mounted) Navigator.pop(context);
+              if (context.mounted) Navigator.pop(context);
             } on AuthFailure catch (e) {
               setState(() => error = e.message);
             } finally {

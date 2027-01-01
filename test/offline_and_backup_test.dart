@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:cardvault/core/core.dart';
-import 'package:cardvault/core/data/blob_backend.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _MemBlobs implements BlobBackend {

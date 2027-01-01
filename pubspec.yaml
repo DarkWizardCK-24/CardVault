@@ -52,6 +52,10 @@ dependencies:
   pdfx: ^2.11.0
   flutter_timezone: ^5.1.1
   web: ^1.1.2
+  csv: ^8.0.0
+  syncfusion_flutter_pdf: ^35.2.12
+  camera: ^0.12.2
+  home_widget: ^0.10.0
 
 dev_dependencies:
   flutter_test:

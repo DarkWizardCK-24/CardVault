@@ -264,8 +264,7 @@ class _CardDeckState extends State<CardDeck> with SingleTickerProviderStateMixin
               builder: (_, _) => Transform.scale(scale: 1 + .04 * Curves.easeOut.transform(a.value), child: Material(color: Colors.transparent, child: child)),
             ),
             onReorderStart: (_) => HapticFeedback.mediumImpact(),
-            onReorder: (o, n) {
-              if (n > o) n -= 1;
+            onReorderItem: (o, n) {
               final l = [...widget.cards];
               l.insert(n, l.removeAt(o));
               HapticFeedback.selectionClick();

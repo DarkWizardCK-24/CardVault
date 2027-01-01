@@ -1,5 +1,6 @@
 // Drives the real app (setup -> unlock -> every major screen) on phone, tablet and desktop
-// viewports and renders PNGs into docs/screenshots/<device>-<screen>.png.
+// viewports. With --update-goldens it also renders PNGs into docs/screenshots/<device>-<screen>.png.
+// A plain run checks the journey only: the screens show today's date, so old images never match.
 //
 //   python tool/capture_screenshots.py          (runs this test, then builds the thumbnails)
 //   flutter test test/screenshots_test.dart --update-goldens
@@ -67,6 +68,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
         await tester.pump(Duration(milliseconds: ms));
         await tester.pump(const Duration(milliseconds: 700));
+        if (!autoUpdateGoldenFiles) return;
         await expectLater(find.byType(CardVaultApp), matchesGoldenFile('../docs/screenshots/${dev.name}-$name.png'));
       }
 
@@ -96,6 +98,12 @@ void main() {
       await snap('home');
 
       // vertical swipe moves the deck selection
+      // on phones the deck sits below the summary, and the list only builds it once scrolled near
+      await tester.scrollUntilVisible(
+        find.byType(CardDeck),
+        200,
+        scrollable: find.descendant(of: find.byType(OverviewScreen), matching: find.byType(Scrollable)).first,
+      );
       await tester.ensureVisible(find.byType(CardDeck).first);
       await tester.pump(const Duration(milliseconds: 400));
       final before = container.read(selectedCardProvider);

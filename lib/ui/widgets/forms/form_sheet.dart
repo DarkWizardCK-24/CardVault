@@ -138,6 +138,7 @@ class _FormSheetState extends ConsumerState<_FormSheet> {
                   contentPadding: const EdgeInsets.symmetric(horizontal: 6), title: Text(f.label, style: T.body),
                   value: v[f.key] == true, onChanged: (x) => set(() => v[f.key] = x))),
               CardF() => DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: cards.any((c) => c.id == widget.initial[f.key]) ? widget.initial[f.key] as String : null,
                   dropdownColor: C.charcoal, borderRadius: BorderRadius.circular(16),
                   decoration: InputDecoration(labelText: f.label),

@@ -14,7 +14,8 @@ class MoreScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final d = ref.watch(dataProvider);
     void go(Widget w) => Navigator.push(context, MaterialPageRoute(builder: (_) => w));
-    final last = d.settings.lastBackup == null ? null : DateTime.tryParse(d.settings.lastBackup!);
+    final last = d.settings.lastBackupAt;
+    final health = assessSecurity(d, biometricsAvailable: ref.watch(biometricsAvailableProvider).value ?? false);
 
     final wallet = [
       HubItem(Icons.card_giftcard_rounded, 'Benefits', '${d.benefits.length} tracked', C.sunsetGradient, () => go(const BenefitsScreen())),
@@ -23,9 +24,12 @@ class MoreScreen extends ConsumerWidget {
       HubItem(Icons.support_agent_rounded, 'Bank directory', 'Helplines & lost card', C.emberGradient, () => go(const DirectoryScreen())),
     ];
     final safety = [
-      HubItem(Icons.verified_user_rounded, 'Security', 'Unlock, auto-lock, password', C.oceanGradient, () => go(const SecurityScreen())),
-      HubItem(Icons.cloud_upload_rounded, 'Backup & restore', last == null ? 'Never backed up' : 'Last ${relDays(last).toLowerCase()}', C.sunsetGradient, () => go(const BackupScreen())),
+      HubItem(Icons.health_and_safety_rounded, 'Security health', '${health.score}/100 · ${health.grade.toLowerCase()}', C.oceanGradient, () => go(const SecurityHealthScreen()), badge: health.issues.length),
+      HubItem(Icons.verified_user_rounded, 'Security', 'Unlock, auto-lock, password', C.goldGradient, () => go(const SecurityScreen())),
+      HubItem(Icons.cloud_upload_rounded, 'Backup & restore', d.settings.autoBackup ? 'Automatic · on' : (last == null ? 'Never backed up' : 'Last ${relDays(last).toLowerCase()}'), C.sunsetGradient, () => go(const BackupScreen())),
       HubItem(Icons.notifications_active_rounded, 'Reminders', d.settings.notificationsOn ? 'On' : 'Off', C.emberGradient, () => go(const RemindersScreen())),
+      if (isPhoneOS)
+        HubItem(Icons.widgets_rounded, 'Home widget', d.settings.widgetOn ? 'On' : 'Off', C.oceanGradient, () => go(const HomeWidgetScreen())),
       HubItem(Icons.info_outline_rounded, 'About & data', 'Version, erase vault', C.goldGradient, () => go(const SettingsScreen())),
     ];
 
@@ -51,7 +55,8 @@ class HubItem {
   final String title, subtitle;
   final Gradient gradient;
   final VoidCallback onTap;
-  const HubItem(this.icon, this.title, this.subtitle, this.gradient, this.onTap);
+  final int badge; // small count bubble (0 = none)
+  const HubItem(this.icon, this.title, this.subtitle, this.gradient, this.onTap, {this.badge = 0});
 }
 
 /// Responsive grid of gradient-icon tiles.
@@ -76,16 +81,25 @@ class HubGrid extends StatelessWidget {
               padding: const EdgeInsets.all(14),
               radius: 22,
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    gradient: it.gradient,
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: [BoxShadow(color: it.gradient.colors.first.withValues(alpha: .35), blurRadius: 14, offset: const Offset(0, 5))],
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      gradient: it.gradient,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: [BoxShadow(color: it.gradient.colors.first.withValues(alpha: .35), blurRadius: 14, offset: const Offset(0, 5))],
+                    ),
+                    child: Icon(it.icon, color: Colors.white, size: 22),
                   ),
-                  child: Icon(it.icon, color: Colors.white, size: 22),
-                ),
+                  const Spacer(),
+                  if (it.badge > 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(color: C.warn.withValues(alpha: .18), borderRadius: BorderRadius.circular(10), border: Border.all(color: C.warn.withValues(alpha: .5))),
+                      child: Text('${it.badge}', style: T.caption.copyWith(color: C.warn, fontWeight: FontWeight.w700)),
+                    ),
+                ]),
                 const Spacer(),
                 Text(it.title, style: T.h3, maxLines: 1, overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 2),
