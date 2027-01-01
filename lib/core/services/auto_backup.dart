@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:cardvault/core/data/repo.dart';
+import 'package:cardvault/core/core.dart';
 
 /// Writes rotating encrypted `.cvbackup` files on a schedule.
 ///

@@ -1,5 +1,5 @@
 import 'package:cardvault/core/core.dart';
-import 'package:cardvault/ui/screens/screens.dart';
+import 'package:cardvault/ui/widgets/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

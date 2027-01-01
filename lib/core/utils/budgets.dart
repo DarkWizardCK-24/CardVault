@@ -1,4 +1,4 @@
-import 'package:cardvault/core/models/models.dart';
+import 'package:cardvault/core/core.dart';
 
 /// 'yyyy-MM' key for a calendar month.
 String monthKey(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';

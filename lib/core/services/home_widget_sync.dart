@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
-import 'package:cardvault/core/data/repo.dart';
+import 'package:cardvault/core/core.dart';
 
 /// Feeds the home-screen "Upcoming" widget.
 ///

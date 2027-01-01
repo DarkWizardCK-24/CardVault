@@ -1,5 +1,4 @@
-import 'package:cardvault/core/data/repo.dart';
-import 'package:cardvault/core/models/models.dart';
+import 'package:cardvault/core/core.dart';
 
 /// Where a health check sends the user to fix it.
 enum HealthFix { backup, autoBackup, biometrics, autoLock, cards, reminders, none }

@@ -1,15 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cardvault/core/data/repo.dart';
-import 'package:cardvault/core/data/store.dart';
-import 'package:cardvault/core/services/auto_backup.dart';
-import 'package:cardvault/core/services/backup_service.dart';
-import 'package:cardvault/core/services/documents.dart';
-import 'package:cardvault/core/services/home_widget_sync.dart';
-import 'package:cardvault/core/services/notifications.dart';
-import 'package:cardvault/core/security/crypto.dart';
-import 'package:cardvault/core/security/vault_service.dart';
+import 'package:cardvault/core/core.dart';
 
 enum AuthStatus { booting, needsSetup, locked, unlocked }
 

@@ -2,7 +2,7 @@ import 'dart:typed_data';
 import 'dart:convert';
 import 'package:csv/csv.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
-import 'package:cardvault/core/models/models.dart';
+import 'package:cardvault/core/core.dart';
 
 /// What a CSV column holds.
 enum ColRole { ignore, date, description, amount, debit, credit, type }

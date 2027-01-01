@@ -4,7 +4,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
-import 'package:cardvault/core/data/repo.dart';
+import 'package:cardvault/core/core.dart';
 
 /// Local-only reminders. No push, no network. Notification text deliberately avoids
 /// card numbers: only the card nickname and the kind of event.

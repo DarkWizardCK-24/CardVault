@@ -1,182 +1,11 @@
+import 'package:cardvault/core/core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cardvault/core/models/models.dart';
-import 'package:cardvault/core/data/store.dart';
-import 'package:cardvault/core/services/notifications.dart';
-import 'package:cardvault/core/utils/budgets.dart';
-import 'package:cardvault/core/utils/finance.dart';
-
-class Settings {
-  int autoLockSeconds;
-  bool biometrics, maskNumbers, hideExpiryOnDeck, notificationsOn;
-  List<int> remindDays; // days before an event
-  int remindHour;
-  String frequency; // once | daily-until
-  String? lastBackup; // ISO timestamp of the last exported backup (manual or automatic)
-
-  // Automatic encrypted backups (run while the vault is unlocked, when one is due).
-  bool autoBackup;
-  int backupEveryDays, backupKeep;
-  String? backupDir; // folder chosen by the user; null = the app's own Backups folder
-  String? backupPassword; // lives only inside the encrypted vault, never exported
-  String? lastAutoBackup;
-
-  // Home-screen widget (data shown while the vault is locked, so opt-in and minimal).
-  bool widgetOn, widgetAmounts;
-
-  bool budgetAlerts;
-
-  Settings({this.autoLockSeconds = 60, this.biometrics = false, this.maskNumbers = true,
-      this.hideExpiryOnDeck = false, this.notificationsOn = true, List<int>? remindDays, this.remindHour = 9,
-      this.frequency = 'once', this.lastBackup, this.autoBackup = false, this.backupEveryDays = 7,
-      this.backupKeep = 5, this.backupDir, this.backupPassword, this.lastAutoBackup, this.widgetOn = false,
-      this.widgetAmounts = false, this.budgetAlerts = true})
-      : remindDays = remindDays ?? [7, 1];
-
-  DateTime? get lastBackupAt {
-    final a = lastBackup == null ? null : DateTime.tryParse(lastBackup!);
-    final b = lastAutoBackup == null ? null : DateTime.tryParse(lastAutoBackup!);
-    if (a == null) return b;
-    if (b == null) return a;
-    return a.isAfter(b) ? a : b;
-  }
-
-  Map<String, dynamic> toMap() => {'id': 'main', 'autoLockSeconds': autoLockSeconds, 'biometrics': biometrics,
-        'maskNumbers': maskNumbers, 'hideExpiryOnDeck': hideExpiryOnDeck, 'notificationsOn': notificationsOn,
-        'remindDays': remindDays, 'remindHour': remindHour, 'frequency': frequency, 'lastBackup': lastBackup,
-        'autoBackup': autoBackup, 'backupEveryDays': backupEveryDays, 'backupKeep': backupKeep,
-        'backupDir': backupDir, 'backupPassword': backupPassword, 'lastAutoBackup': lastAutoBackup,
-        'widgetOn': widgetOn, 'widgetAmounts': widgetAmounts, 'budgetAlerts': budgetAlerts};
-
-  /// Settings as written into a backup file: device-specific and secret values are dropped.
-  Map<String, dynamic> toExportMap() => toMap()
-    ..remove('backupPassword')
-    ..remove('backupDir')
-    ..['autoBackup'] = false;
-
-  factory Settings.fromMap(Map<String, dynamic> m) => Settings(
-      autoLockSeconds: m['autoLockSeconds'] ?? 60, biometrics: m['biometrics'] ?? false,
-      maskNumbers: m['maskNumbers'] ?? true, hideExpiryOnDeck: m['hideExpiryOnDeck'] ?? false,
-      notificationsOn: m['notificationsOn'] ?? true, remindDays: List<int>.from(m['remindDays'] ?? [7, 1]),
-      remindHour: m['remindHour'] ?? 9, frequency: m['frequency'] ?? 'once', lastBackup: m['lastBackup'],
-      autoBackup: m['autoBackup'] ?? false, backupEveryDays: m['backupEveryDays'] ?? 7, backupKeep: m['backupKeep'] ?? 5,
-      backupDir: m['backupDir'], backupPassword: m['backupPassword'], lastAutoBackup: m['lastAutoBackup'],
-      widgetOn: m['widgetOn'] ?? false, widgetAmounts: m['widgetAmounts'] ?? false, budgetAlerts: m['budgetAlerts'] ?? true);
-}
-
-class VaultData {
-  final bool loaded;
-  final List<CardItem> cards;
-  final List<Collection> collections;
-  final List<Benefit> benefits;
-  final List<Txn> txns;
-  final List<Payment> payments;
-  final List<Subscription> subs;
-  final List<Loan> loans;
-  final List<Goal> goals;
-  final List<DocItem> docs;
-  final List<Contact> contacts;
-  final List<Activity> activity;
-  final List<Budget> budgets;
-  final Settings settings;
-  const VaultData({this.loaded = false, this.cards = const [], this.collections = const [], this.benefits = const [],
-      this.txns = const [], this.payments = const [], this.subs = const [], this.loans = const [],
-      this.goals = const [], this.docs = const [], this.contacts = const [], this.activity = const [],
-      this.budgets = const [], required this.settings});
-
-  CardItem? card(String id) {
-    for (final c in cards) {
-      if (c.id == id) return c;
-    }
-    return null;
-  }
-
-  Iterable<CardItem> get liveCards => cards.where((c) => c.status != CardStatus.archived);
-  Iterable<CardItem> get creditCards => liveCards.where((c) => c.kind == CardKind.credit);
-
-  // ---- Aggregates (all computed locally from user-entered figures) ----
-  double get totalLimit => creditCards.where((c) => c.isLive).fold(0.0, (a, c) => a + c.creditLimit);
-  double get totalOutstanding => creditCards.fold(0.0, (a, c) => a + c.outstanding);
-  double get totalAvailable => creditCards.where((c) => c.isLive).fold(0.0, (a, c) => a + c.available);
-  double get utilization => totalLimit <= 0 ? 0 : totalOutstanding / totalLimit * 100;
-  double get annualFees => liveCards.fold(0.0, (a, c) => a + c.annualFee);
-  double get rewardPoints => liveCards.fold(0.0, (a, c) => a + c.rewardPoints);
-  int get activeDebit => liveCards.where((c) => c.kind == CardKind.debit && c.isLive).length;
-  int get activeCredit => liveCards.where((c) => c.kind == CardKind.credit && c.isLive).length;
-  double get monthlyLoanEmi => loans.where((l) => l.outstanding > 0).fold(0.0, (a, l) => a + l.emi);
-  double get monthlySubs => subs.where((s) => s.active).fold(0.0, (a, s) => a + s.monthly);
-  List<BudgetStatus> get budgetStatus => budgetStatuses(budgets, txns);
-}
-
-class CalEvent {
-  final DateTime date;
-  final String title, subtitle, type; // type: expiry|billing|due|fee|benefit|sub|emi|renewal
-  final String cardId;
-  const CalEvent(this.date, this.title, this.subtitle, this.type, [this.cardId = '']);
-}
-
-/// Builds every dated event for calendar, dashboard and notifications.
-List<CalEvent> buildEvents(VaultData d, {int monthsAhead = 14}) {
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final end = DateTime(now.year, now.month + monthsAhead, now.day);
-  final out = <CalEvent>[];
-  DateTime? monthly(int day, int offset) {
-    if (day <= 0) return null;
-    final base = DateTime(today.year, today.month + offset, 1);
-    final last = DateTime(base.year, base.month + 1, 0).day;
-    return DateTime(base.year, base.month, day.clamp(1, last));
-  }
-
-  for (final c in d.liveCards) {
-    if (c.status == CardStatus.replaced) continue;
-    out.add(CalEvent(c.expiryDate, '${c.title} expires', 'Card expiry · •••• ${c.last4}', 'expiry', c.id));
-    if (c.annualFeeDate != null) {
-      var f = c.annualFeeDate!;
-      while (f.isBefore(today)) {
-        f = DateTime(f.year + 1, f.month, f.day);
-      }
-      out.add(CalEvent(f, '${c.title} annual fee', 'Fee ₹${c.annualFee.toStringAsFixed(0)}', 'fee', c.id));
-    }
-    for (var o = 0; o < monthsAhead; o++) {
-      final b = monthly(c.billingDay, o);
-      if (b != null && !b.isBefore(today)) out.add(CalEvent(b, '${c.title} statement', 'Billing date', 'billing', c.id));
-      final du = monthly(c.dueDay, o);
-      if (du != null && !du.isBefore(today)) {
-        out.add(CalEvent(du, '${c.title} payment due', c.outstanding > 0 ? 'Outstanding ₹${c.outstanding.toStringAsFixed(0)}' : 'Payment due date', 'due', c.id));
-      }
-    }
-  }
-  for (final b in d.benefits) {
-    if (b.validUntil != null) out.add(CalEvent(b.validUntil!, '${b.title} ends', 'Benefit expiry', 'benefit', b.cardId));
-    if (b.reminder != null) out.add(CalEvent(b.reminder!, b.title, 'Benefit reminder', 'renewal', b.cardId));
-  }
-  for (final s in d.subs.where((s) => s.active)) {
-    var r = s.renewal;
-    var guard = 0;
-    while (r.isBefore(today) && guard++ < 600) {
-      r = s.yearly ? DateTime(r.year + 1, r.month, r.day) : DateTime(r.year, r.month + 1, r.day);
-    }
-    while (!r.isAfter(end) && guard++ < 1200) {
-      out.add(CalEvent(r, '${s.name} renews', '₹${s.amount.toStringAsFixed(0)} · ${s.yearly ? 'yearly' : 'monthly'}', 'sub', s.cardId));
-      r = s.yearly ? DateTime(r.year + 1, r.month, r.day) : DateTime(r.year, r.month + 1, r.day);
-    }
-  }
-  for (final l in d.loans.where((l) => l.outstanding > 0)) {
-    for (var o = 0; o < monthsAhead; o++) {
-      final m = monthly(l.start.day, o);
-      if (m != null && !m.isBefore(today) && !m.isAfter(l.end)) {
-        out.add(CalEvent(m, '${l.name} EMI', '₹${l.emi.toStringAsFixed(0)} · ${l.lender}', 'emi'));
-      }
-    }
-  }
-  out.sort((a, b) => a.date.compareTo(b.date));
-  return out;
-}
 
 final storeProvider = Provider<RecordStore>((ref) => createStore());
 
 final dataProvider = NotifierProvider<DataNotifier, VaultData>(DataNotifier.new);
 
+/// Loads the vault and saves every change to the store.
 class DataNotifier extends Notifier<VaultData> {
   RecordStore get _s => ref.read(storeProvider);
 
@@ -185,7 +14,7 @@ class DataNotifier extends Notifier<VaultData> {
 
   Future<void> load() async {
     final all = await _s.loadAll();
-    List<T> l<T>(String k, T Function(Map<String, dynamic>) f) => (all[k] ?? []).map(f).toList();
+    List<E> l<E>(String k, E Function(Map<String, dynamic>) f) => (all[k] ?? []).map(f).toList();
     final cards = l('card', CardItem.fromMap)..sort((a, b) => a.order.compareTo(b.order));
     final act = l('activity', Activity.fromMap)..sort((a, b) => b.at.compareTo(a.at));
     final st = (all['settings'] ?? []).isEmpty ? Settings() : Settings.fromMap(all['settings']!.first);
@@ -211,7 +40,7 @@ class DataNotifier extends Notifier<VaultData> {
           docs: docs ?? state.docs, contacts: contacts ?? state.contacts, activity: activity ?? state.activity,
           budgets: budgets ?? state.budgets, settings: settings ?? state.settings);
 
-  List<T> _upsert<T extends Entity>(List<T> l, T e) {
+  List<E> _upsert<E extends Entity>(List<E> l, E e) {
     final i = l.indexWhere((x) => x.id == e.id);
     return i < 0 ? [...l, e] : ([...l]..[i] = e);
   }
